@@ -46,12 +46,14 @@ test.describe('02. Five-protocol emulated camera fleet live WebRTC streaming', (
 			).toBeVisible();
 		}
 
-		// Verify live stream telemetry pills appear (show_stats: true)
+		// Verify live stream telemetry pills appear and populate asynchronously (show_stats: true)
 		await expect(page.locator('keeppeek-card .stats-pill')).toHaveCount(FAKE_CAMERAS.length);
-		const statsTexts = await page.locator('keeppeek-card .stats-pill').allTextContents();
-		for (const stats of statsTexts) {
-			expect(stats.trim().length).toBeGreaterThan(3);
-		}
+		await expect
+			.poll(async () => {
+				const statsTexts = await page.locator('keeppeek-card .stats-pill').allTextContents();
+				return statsTexts.length === FAKE_CAMERAS.length && statsTexts.every((s) => s.trim().length > 3);
+			})
+			.toBe(true);
 
 		// Verify Open KeepPeek header link renders without leaking credentials
 		const keeppeekLink = page.locator('keeppeek-card a[aria-label="Open KeepPeek"]');

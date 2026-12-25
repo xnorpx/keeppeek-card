@@ -29,12 +29,18 @@ test.describe('04. Native fake-camera events strip and recorded MP4 timeline scr
 
 		await captureEvidence(page, testInfo, 'events-strip-populated.png');
 
-		// Click the first event to open playback / jump to event
-		await eventButtons.first().click();
-
-		// Close events strip cleanly
+		// Verify manual Close events button works
 		await page.locator('keeppeek-card button[aria-label="Close events"]').click();
 		await expect(page.locator('keeppeek-card button[aria-label="Close events"]')).toHaveCount(0);
+
+		// Re-open events strip, click an event, and verify it closes EventsStrip and opens timeline playback
+		await page.locator('keeppeek-card button[aria-label="Toggle events"]').click();
+		await expect(eventButtons.first()).toBeVisible();
+		await eventButtons.first().click();
+		await expect(page.locator('keeppeek-card button[aria-label="Close events"]')).toHaveCount(0);
+		await expect(
+			page.locator('keeppeek-card section[aria-label="Recorded timeline playback"]')
+		).toBeVisible();
 
 		await page.goto(`${HA_ORIGIN}/dashboard-keeppeek/away`);
 		await waitForAllBrowserPeersClosed(page);

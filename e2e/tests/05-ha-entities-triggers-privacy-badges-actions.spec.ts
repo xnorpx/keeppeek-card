@@ -94,7 +94,7 @@ test.describe('05. Real Home Assistant entity integration (badges, actions, trig
 		expect(diagnostics.errors).toEqual([]);
 	});
 
-	test('privacy_entity masks video with privacy overlay when on and restores live video when off', async ({
+	test('privacy_entity hides private camera from card when on and restores live video when off', async ({
 		page
 	}, testInfo) => {
 		const diagnostics = await observeBrowserErrors(page);
@@ -102,22 +102,29 @@ test.describe('05. Real Home Assistant entity integration (badges, actions, trig
 
 		await page.goto(`${HA_ORIGIN}/dashboard-keeppeek/hero`);
 		await waitForDecodedFrames(page, 3);
-		await expect(page.locator('keeppeek-card .privacy-overlay')).toHaveCount(0);
+		await expect(
+			page.locator('keeppeek-card video[aria-label="Live video: Dahua Street"]')
+		).toBeVisible();
 
-		// Enable privacy_mode in Home Assistant
+		// Enable privacy_mode in Home Assistant — Dahua Street must be hidden immediately
 		await callHaService(page, 'input_boolean', 'turn_on', {
 			entity_id: 'input_boolean.privacy_mode'
 		});
 
-		await expect(page.locator('keeppeek-card .privacy-overlay')).toBeVisible();
+		await expect(
+			page.locator('keeppeek-card video[aria-label="Live video: Dahua Street"]')
+		).toHaveCount(0);
+		await waitForDecodedFrames(page, 2);
 		await captureEvidence(page, testInfo, 'ha-privacy-mask-active.png');
 
-		// Disable privacy_mode and verify live video resumes cleanly
+		// Disable privacy_mode and verify Dahua Street live video resumes cleanly
 		await callHaService(page, 'input_boolean', 'turn_off', {
 			entity_id: 'input_boolean.privacy_mode'
 		});
 
-		await expect(page.locator('keeppeek-card .privacy-overlay')).toHaveCount(0);
+		await expect(
+			page.locator('keeppeek-card video[aria-label="Live video: Dahua Street"]')
+		).toBeVisible();
 		await waitForDecodedFrames(page, 3);
 
 		await page.goto(`${HA_ORIGIN}/dashboard-keeppeek/away`);

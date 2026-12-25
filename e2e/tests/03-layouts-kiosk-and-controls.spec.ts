@@ -28,18 +28,29 @@ test.describe('03. Layouts (grid, hero, single), kiosk mode, focus, zoom, snapsh
 		await expect(page.locator('keeppeek-card button[aria-label="Show all cameras"]')).toBeVisible();
 		await waitForDecodedFrames(page, 1);
 
-		// Digital zoom in, verify zoom out & reset buttons appear and work
-		const zoomIn = page.locator('keeppeek-card button[aria-label="Zoom in"]');
-		await expect(zoomIn).toBeVisible();
-		await zoomIn.click();
-		await zoomIn.click();
+		// Initiate digital zoom via wheel gesture on video-surface (zoom-controls appear once zoomScale > 1.01)
+		const surface = page.locator('keeppeek-card .video-surface').first();
+		await expect(surface).toBeVisible();
+		const surfaceBox = await surface.boundingBox();
+		expect(surfaceBox).not.toBeNull();
+		if (surfaceBox) {
+			await page.mouse.move(
+				surfaceBox.x + surfaceBox.width / 2,
+				surfaceBox.y + surfaceBox.height / 2
+			);
+			await page.mouse.wheel(0, -300);
+		}
 
+		const zoomIn = page.locator('keeppeek-card button[aria-label="Zoom in"]');
 		const zoomOut = page.locator('keeppeek-card button[aria-label="Zoom out"]');
 		const resetZoom = page.locator('keeppeek-card button[aria-label="Reset zoom"]');
+		await expect(zoomIn).toBeVisible();
 		await expect(zoomOut).toBeVisible();
 		await expect(resetZoom).toBeVisible();
+		await zoomIn.click();
 		await zoomOut.click();
 		await resetZoom.click();
+		await expect(resetZoom).toHaveCount(0);
 
 		// Trigger snapshot download and verify a valid non-empty image is produced
 		const downloadPromise = page.waitForEvent('download', { timeout: 15_000 });
