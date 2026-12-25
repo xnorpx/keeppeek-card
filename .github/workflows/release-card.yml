@@ -1,0 +1,133 @@
+name: Build and Release KeepPeek Card
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semantic version for the card release (e.g. 0.1.1, without leading v)"
+        required: true
+        type: string
+      upstream_ref:
+        description: "Branch, tag, or commit SHA in xnorpx/keeppeek to build from"
+        required: false
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-card
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build from xnorpx/keeppeek and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Validate workflow inputs
+        id: inputs
+        shell: bash
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+          RAW_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          version="${RAW_VERSION#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semantic version: $RAW_VERSION" >&2
+            exit 1
+          fi
+          if [[ ! "$RAW_REF" =~ ^[A-Za-z0-9._/-]{1,128}$ ]] \
+            || [[ "$RAW_REF" == *".."* ]] \
+            || [[ "$RAW_REF" == *"//"* ]] \
+            || [[ "$RAW_REF" == /* ]] \
+            || [[ "$RAW_REF" == */ ]] \
+            || [[ "$RAW_REF" == -* ]] \
+            || [[ "$RAW_REF" == *. ]] \
+            || [[ "$RAW_REF" == *.lock ]] \
+            || [[ "$RAW_REF" == refs/pull/* ]]; then
+            echo "Invalid upstream_ref: $RAW_REF" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'ref=%s\n' "$RAW_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout card repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+
+      - name: Checkout canonical card source from xnorpx/keeppeek
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: xnorpx/keeppeek
+          ref: ${{ steps.inputs.outputs.ref }}
+          path: .upstream-keeppeek
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .upstream-keeppeek/ui/.bun-version
+
+      - name: Install UI dependencies
+        working-directory: .upstream-keeppeek/ui
+        run: bun install --no-save --registry=https://registry.npmjs.org/
+
+      - name: Build KeepPeek Card bundle
+        id: build
+        working-directory: .upstream-keeppeek/ui
+        env:
+          KEEPPEEK_CARD_VERSION: ${{ steps.inputs.outputs.version }}
+        run: |
+          upstream_full_sha="$(git -C .. rev-parse HEAD)"
+          upstream_short_sha="$(git -C .. rev-parse --short=12 HEAD)"
+          printf 'upstream_full_sha=%s\n' "$upstream_full_sha" >> "$GITHUB_OUTPUT"
+          printf 'upstream_short_sha=%s\n' "$upstream_short_sha" >> "$GITHUB_OUTPUT"
+
+          bun run build:home-assistant
+
+          mkdir -p ../../release-assets
+          cp ../target/home-assistant-card/dist/keeppeek.js ../../release-assets/keeppeek-card.js
+          bun -e '
+            const fs = await import("node:fs");
+            const crypto = await import("node:crypto");
+            const zlib = await import("node:zlib");
+            const code = fs.readFileSync("../../release-assets/keeppeek-card.js");
+            const manifest = {
+              version: process.env.KEEPPEEK_CARD_VERSION,
+              file: "keeppeek-card.js",
+              bytes: code.byteLength,
+              gzip_bytes: zlib.gzipSync(code).byteLength,
+              sha256: crypto.createHash("sha256").update(code).digest("hex"),
+              upstream_commit: process.argv[1]
+            };
+            fs.writeFileSync("../../release-assets/keeppeek-card.json", JSON.stringify(manifest, null, 2) + "\n");
+          ' "$upstream_full_sha"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.inputs.outputs.tag }}
+          VERSION: ${{ steps.inputs.outputs.version }}
+          UPSTREAM_FULL_SHA: ${{ steps.build.outputs.upstream_full_sha }}
+          UPSTREAM_SHORT_SHA: ${{ steps.build.outputs.upstream_short_sha }}
+        run: |
+          notes="$(cat <<EOF
+          Direct WebRTC Lovelace camera card for [KeepPeek](https://github.com/xnorpx/keeppeek).
+
+          - **Card version:** \`${VERSION}\`
+          - **Built from:** [\`xnorpx/keeppeek@${UPSTREAM_SHORT_SHA}\`](https://github.com/xnorpx/keeppeek/commit/${UPSTREAM_FULL_SHA})
+          - **Artifacts:** \`keeppeek-card.js\` (self-contained ES module) and \`keeppeek-card.json\` (SHA-256 manifest)
+          EOF
+          )"
+          gh release create "$TAG" \
+            release-assets/keeppeek-card.js \
+            release-assets/keeppeek-card.json \
+            --target main \
+            --title "KeepPeek Card ${TAG}" \
+            --notes "$notes"
