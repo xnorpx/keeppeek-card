@@ -1,0 +1,136 @@
+name: E2E (Fake Cameras + KeepPeek + Home Assistant)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Branch, tag, or commit SHA in xnorpx/keeppeek to build keeppeek-card.js from"
+        required: false
+        default: "main"
+        type: string
+      keeppeek_image:
+        description: "KeepPeek Docker image tag"
+        required: false
+        default: "ghcr.io/xnorpx/keeppeek:master"
+        type: string
+      fake_cameras_image:
+        description: "KeepPeek fake-cameras Docker image tag"
+        required: false
+        default: "ghcr.io/xnorpx/keeppeek-fake-cameras:master"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Playwright E2E (5 Fake Cameras + KeepPeek + Real HA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate workflow inputs
+        id: inputs
+        shell: bash
+        env:
+          RAW_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          if [[ ! "$RAW_REF" =~ ^[A-Za-z0-9._/-]{1,128}$ ]] \
+            || [[ "$RAW_REF" == *".."* ]] \
+            || [[ "$RAW_REF" == *"//"* ]] \
+            || [[ "$RAW_REF" == /* ]] \
+            || [[ "$RAW_REF" == */ ]] \
+            || [[ "$RAW_REF" == -* ]] \
+            || [[ "$RAW_REF" == *. ]] \
+            || [[ "$RAW_REF" == *.lock ]] \
+            || [[ "$RAW_REF" == refs/pull/* ]]; then
+            echo "Invalid upstream_ref: $RAW_REF" >&2
+            exit 1
+          fi
+          printf 'ref=%s\n' "$RAW_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout card repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Checkout canonical card source from xnorpx/keeppeek
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: xnorpx/keeppeek
+          ref: ${{ steps.inputs.outputs.ref }}
+          path: .upstream-keeppeek
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .upstream-keeppeek/ui/.bun-version
+
+      - name: Build KeepPeek Card bundle from upstream
+        working-directory: .upstream-keeppeek/ui
+        env:
+          KEEPPEEK_CARD_VERSION: "0.1.0-e2e"
+        run: |
+          bun install --no-save --registry=https://registry.npmjs.org/
+          bun run build:home-assistant
+          upstream_full_sha="$(git -C .. rev-parse HEAD)"
+          mkdir -p ../../release-assets
+          cp ../target/home-assistant-card/dist/keeppeek.js ../../release-assets/keeppeek-card.js
+          bun -e '
+            const fs = await import("node:fs");
+            const crypto = await import("node:crypto");
+            const zlib = await import("node:zlib");
+            const code = fs.readFileSync("../../release-assets/keeppeek-card.js");
+            const manifest = {
+              version: process.env.KEEPPEEK_CARD_VERSION,
+              file: "keeppeek-card.js",
+              bytes: code.byteLength,
+              gzip_bytes: zlib.gzipSync(code).byteLength,
+              sha256: crypto.createHash("sha256").update(code).digest("hex"),
+              upstream_commit: process.argv[1]
+            };
+            fs.writeFileSync("../../release-assets/keeppeek-card.json", JSON.stringify(manifest, null, 2) + "\n");
+          ' "$upstream_full_sha"
+
+      - name: Install E2E dependencies and Google Chrome for Playwright
+        working-directory: e2e
+        run: |
+          bun install
+          bun run typecheck
+          bunx playwright install chrome
+
+      - name: Pull Docker images (fake-cameras, KeepPeek, Home Assistant)
+        env:
+          KEEPPEEK_IMAGE: ${{ inputs.keeppeek_image || 'ghcr.io/xnorpx/keeppeek:master' }}
+          KEEPPEEK_FAKE_CAMERAS_IMAGE: ${{ inputs.fake_cameras_image || 'ghcr.io/xnorpx/keeppeek-fake-cameras:master' }}
+          HOME_ASSISTANT_IMAGE: ghcr.io/home-assistant/home-assistant:2026.9.1@sha256:612d76760b544cb40b7ba01387fdac964c59a6a550a50a4d30b4773c822d2918
+        run: |
+          docker pull busybox:1.37
+          docker pull "$KEEPPEEK_FAKE_CAMERAS_IMAGE"
+          docker pull "$KEEPPEEK_IMAGE"
+          docker pull "$HOME_ASSISTANT_IMAGE"
+
+      - name: Run extreme Playwright E2E suite in Google Chrome
+        working-directory: e2e
+        env:
+          KEEPPEEK_E2E_BROWSER_CHANNEL: chrome
+          KEEPPEEK_IMAGE: ${{ inputs.keeppeek_image || 'ghcr.io/xnorpx/keeppeek:master' }}
+          KEEPPEEK_FAKE_CAMERAS_IMAGE: ${{ inputs.fake_cameras_image || 'ghcr.io/xnorpx/keeppeek-fake-cameras:master' }}
+        run: bun run test
+
+      - name: Upload Playwright report, screenshots, codec audit, and sanitized Docker logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: keeppeek-card-e2e-evidence
+          retention-days: 14
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/

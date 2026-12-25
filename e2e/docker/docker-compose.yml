@@ -1,0 +1,96 @@
+name: keeppeek-card-e2e
+
+services:
+  fake-cameras:
+    image: ${KEEPPEEK_FAKE_CAMERAS_IMAGE:-ghcr.io/xnorpx/keeppeek-fake-cameras:master}
+    network_mode: host
+    restart: "no"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      FAKE_CAMERA_PROTOCOL: fleet
+      FAKE_CAMERA_BIND_IP: 127.0.0.11
+      FAKE_CAMERA_USERNAME: admin
+      FAKE_CAMERA_PASSWORD: keeppeek-demo
+      FAKE_CAMERA_UID: KEEPPEEKFAKE0001
+      FAKE_CAMERA_EVENT_SPEED: "4.0"
+
+  keeppeek-init:
+    image: busybox:1.37
+    restart: "no"
+    command:
+      - sh
+      - -eu
+      - -c
+      - |
+        mkdir -p /config/keeppeek
+        cp /seed/config.toml /config/keeppeek/config.toml
+        cp /seed/secrets.toml /config/keeppeek/secrets.toml
+        chmod 644 /config/keeppeek/config.toml
+        chmod 600 /config/keeppeek/secrets.toml
+        chown -R 65532:65532 /config/keeppeek
+    volumes:
+      - keeppeek-data:/config
+      - ${E2E_RUNTIME_DIR}/keeppeek-seed:/seed:ro
+
+  keeppeek:
+    image: ${KEEPPEEK_IMAGE:-ghcr.io/xnorpx/keeppeek:master}
+    network_mode: host
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      XDG_CONFIG_HOME: /config
+    volumes:
+      - keeppeek-data:/config
+    depends_on:
+      keeppeek-init:
+        condition: service_completed_successfully
+      fake-cameras:
+        condition: service_started
+
+  homeassistant-init:
+    image: busybox:1.37
+    restart: "no"
+    command:
+      - sh
+      - -eu
+      - -c
+      - |
+        mkdir -p /config/www/community/keeppeek-card
+        cp -R /seed/. /config/
+        chmod 600 /config/secrets.yaml
+    volumes:
+      - ha-config:/config
+      - ${E2E_RUNTIME_DIR}/ha-seed:/seed:ro
+
+  homeassistant:
+    image: ${HOME_ASSISTANT_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.9.1@sha256:612d76760b544cb40b7ba01387fdac964c59a6a550a50a4d30b4773c822d2918}
+    restart: "no"
+    ports:
+      - "127.0.0.1:${HA_PORT:-18123}:8123"
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ha-config:/config
+    depends_on:
+      homeassistant-init:
+        condition: service_completed_successfully
+      keeppeek:
+        condition: service_started
+
+volumes:
+  keeppeek-data:
+  ha-config:

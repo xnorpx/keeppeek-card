@@ -21,12 +21,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build from xnorpx/keeppeek and publish release
+  build-and-verify:
+    name: Build from xnorpx/keeppeek and run full Docker E2E gate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.inputs.outputs.version }}
+      tag: ${{ steps.inputs.outputs.tag }}
+      upstream_full_sha: ${{ steps.build.outputs.upstream_full_sha }}
+      upstream_short_sha: ${{ steps.build.outputs.upstream_short_sha }}
     steps:
       - name: Validate workflow inputs
         id: inputs
@@ -74,16 +77,13 @@ jobs:
         with:
           bun-version-file: .upstream-keeppeek/ui/.bun-version
 
-      - name: Install UI dependencies
-        working-directory: .upstream-keeppeek/ui
-        run: bun install --no-save --registry=https://registry.npmjs.org/
-
-      - name: Build KeepPeek Card bundle
+      - name: Install UI dependencies and build KeepPeek Card bundle
         id: build
         working-directory: .upstream-keeppeek/ui
         env:
           KEEPPEEK_CARD_VERSION: ${{ steps.inputs.outputs.version }}
         run: |
+          bun install --no-save --registry=https://registry.npmjs.org/
           upstream_full_sha="$(git -C .. rev-parse HEAD)"
           upstream_short_sha="$(git -C .. rev-parse --short=12 HEAD)"
           printf 'upstream_full_sha=%s\n' "$upstream_full_sha" >> "$GITHUB_OUTPUT"
@@ -109,19 +109,67 @@ jobs:
             fs.writeFileSync("../../release-assets/keeppeek-card.json", JSON.stringify(manifest, null, 2) + "\n");
           ' "$upstream_full_sha"
 
+      - name: Run full Docker Playwright E2E gate before releasing
+        working-directory: e2e
+        env:
+          KEEPPEEK_E2E_BROWSER_CHANNEL: chrome
+        run: |
+          bun install
+          bun run typecheck
+          bunx playwright install chrome
+          docker pull busybox:1.37
+          docker pull ghcr.io/xnorpx/keeppeek-fake-cameras:master
+          docker pull ghcr.io/xnorpx/keeppeek:master
+          docker pull ghcr.io/home-assistant/home-assistant:2026.9.1@sha256:612d76760b544cb40b7ba01387fdac964c59a6a550a50a4d30b4773c822d2918
+          bun run test
+
+      - name: Upload built release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: keeppeek-card-release-assets
+          retention-days: 7
+          path: |
+            release-assets/keeppeek-card.js
+            release-assets/keeppeek-card.json
+
+      - name: Upload E2E verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-e2e-evidence
+          retention-days: 14
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+
+  publish:
+    name: Publish verified GitHub Release
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: keeppeek-card-release-assets
+          path: release-assets
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.inputs.outputs.tag }}
-          VERSION: ${{ steps.inputs.outputs.version }}
-          UPSTREAM_FULL_SHA: ${{ steps.build.outputs.upstream_full_sha }}
-          UPSTREAM_SHORT_SHA: ${{ steps.build.outputs.upstream_short_sha }}
+          TAG: ${{ needs.build-and-verify.outputs.tag }}
+          VERSION: ${{ needs.build-and-verify.outputs.version }}
+          UPSTREAM_FULL_SHA: ${{ needs.build-and-verify.outputs.upstream_full_sha }}
+          UPSTREAM_SHORT_SHA: ${{ needs.build-and-verify.outputs.upstream_short_sha }}
         run: |
           notes="$(cat <<EOF
           Direct WebRTC Lovelace camera card for [KeepPeek](https://github.com/xnorpx/keeppeek).
 
           - **Card version:** \`${VERSION}\`
           - **Built from:** [\`xnorpx/keeppeek@${UPSTREAM_SHORT_SHA}\`](https://github.com/xnorpx/keeppeek/commit/${UPSTREAM_FULL_SHA})
+          - **Verified against:** \`ghcr.io/xnorpx/keeppeek-fake-cameras:master\` + \`ghcr.io/xnorpx/keeppeek:master\` + real Home Assistant container
           - **Artifacts:** \`keeppeek-card.js\` (self-contained ES module) and \`keeppeek-card.json\` (SHA-256 manifest)
           EOF
           )"
