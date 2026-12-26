@@ -126,9 +126,11 @@ test.describe('06. Connection sharing, credential isolation, restricted access, 
 		expect(await getActiveWebRtcSessions()).toBe(1);
 		await captureEvidence(page, testInfo, 'five-protocol-mobile-dark.png');
 
+		// Navigate away before restoring desktop viewport so Lovelace does not remount
+		// the card and start an in-flight POST /create right as the page unloads.
+		await page.goto(`${HA_ORIGIN}/dashboard-keeppeek/away`);
 		await page.setViewportSize({ width: 1440, height: 1000 });
 		await page.emulateMedia({ colorScheme: 'light' });
-		await page.goto(`${HA_ORIGIN}/dashboard-keeppeek/away`);
 		await waitForAllBrowserPeersClosed(page);
 		await expect.poll(() => getActiveWebRtcSessions()).toBe(0);
 		expect(diagnostics.errors).toEqual([]);
