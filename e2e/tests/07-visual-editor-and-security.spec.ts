@@ -105,6 +105,7 @@ test.describe('07. Real Home Assistant visual editor, auth errors, and live CORS
 
 		// Save through Home Assistant's real Save button and reload to confirm persistence
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(editor).toBeHidden();
 		await page.goto(`${HA_ORIGIN}/dashboard-keeppeek-editor/edit`);
 		await expect(
 			page.locator('keeppeek-card').getByRole('heading', { name: 'Edited Via Visual Editor' })
