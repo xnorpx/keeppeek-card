@@ -23,6 +23,11 @@ concurrency:
 jobs:
   build-and-verify:
     name: Build from xnorpx/keeppeek and run full Docker E2E gate
+    if: >-
+      github.repository == 'xnorpx/keeppeek-card' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'xnorpx' &&
+      github.triggering_actor == 'xnorpx'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -63,6 +68,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
+          persist-credentials: false
 
       - name: Checkout canonical card source from xnorpx/keeppeek
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -145,6 +151,11 @@ jobs:
   publish:
     name: Publish verified GitHub Release
     needs: build-and-verify
+    if: >-
+      github.repository == 'xnorpx/keeppeek-card' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'xnorpx' &&
+      github.triggering_actor == 'xnorpx'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -1,0 +1,101 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  workflow-security:
+    name: Workflow Security
+    if: >-
+      github.repository == 'xnorpx/keeppeek-card' &&
+      ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+       (github.actor == 'xnorpx' && github.triggering_actor == 'xnorpx') ||
+       (github.event_name == 'pull_request' &&
+        github.actor == 'dependabot[bot]' &&
+        (github.triggering_actor == 'dependabot[bot]' || github.triggering_actor == 'xnorpx') &&
+        github.event.pull_request.user.login == 'dependabot[bot]')) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'xnorpx/keeppeek-card')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Verify workflow hardening boundaries
+        run: bun test scripts/workflow-security.spec.ts
+
+  dependency-review:
+    name: Dependency Review
+    if: >-
+      github.repository == 'xnorpx/keeppeek-card' &&
+      github.event_name == 'pull_request' &&
+      ((github.actor == 'xnorpx' && github.triggering_actor == 'xnorpx') ||
+       (github.actor == 'dependabot[bot]' &&
+        (github.triggering_actor == 'dependabot[bot]' || github.triggering_actor == 'xnorpx') &&
+        github.event.pull_request.user.login == 'dependabot[bot]')) &&
+      github.event.pull_request.head.repo.full_name == 'xnorpx/keeppeek-card'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
+        with:
+          fail-on-severity: moderate
+          # Dependabot pull_request runs receive a read-only GITHUB_TOKEN that cannot comment on PRs.
+          comment-summary-in-pr: ${{ github.actor == 'dependabot[bot]' && 'never' || 'always' }}
+
+  dependency-audit:
+    name: Dependency Audit
+    if: >-
+      github.repository == 'xnorpx/keeppeek-card' &&
+      ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_dispatch' && github.actor == 'xnorpx' && github.triggering_actor == 'xnorpx'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Audit current public npm resolution
+        shell: bash
+        run: |
+          set -e -o pipefail
+          audit_with_retry() {
+            for retry_delay_seconds in 5 10 20 40 60; do
+              audit_output="$(bun audit --audit-level high 2>&1)" && {
+                printf '%s\n' "$audit_output"
+                return 0
+              }
+              printf '%s\n' "$audit_output"
+              case "$audit_output" in
+                *" - 503") sleep "$retry_delay_seconds" ;;
+                *) return 1 ;;
+              esac
+            done
+            bun audit --audit-level high
+          }
+          audit_directory="$RUNNER_TEMP/keeppeek-card-e2e-audit"
+          mkdir -p "$audit_directory"
+          cp e2e/package.json "$audit_directory/package.json"
+          (
+            cd "$audit_directory"
+            bun install --lockfile-only --ignore-scripts --registry=https://registry.npmjs.org/
+            audit_with_retry
+          )
