@@ -28,18 +28,10 @@ test.describe('03. Layouts (grid, hero, single), kiosk mode, focus, zoom, snapsh
 		await expect(page.locator('keeppeek-card button[aria-label="Show all cameras"]')).toBeVisible();
 		await waitForDecodedFrames(page, 1);
 
-		// Initiate digital zoom via wheel gesture on video-surface (zoom-controls appear once zoomScale > 1.01)
+		// Initiate digital zoom via double-click gesture on video-surface (zoom-controls appear once zoomScale > 1.01)
 		const surface = page.locator('keeppeek-card .video-surface').first();
 		await expect(surface).toBeVisible();
-		const surfaceBox = await surface.boundingBox();
-		expect(surfaceBox).not.toBeNull();
-		if (surfaceBox) {
-			await page.mouse.move(
-				surfaceBox.x + surfaceBox.width / 2,
-				surfaceBox.y + surfaceBox.height / 2
-			);
-			await page.mouse.wheel(0, -300);
-		}
+		await surface.dblclick();
 
 		const zoomIn = page.locator('keeppeek-card button[aria-label="Zoom in"]');
 		const zoomOut = page.locator('keeppeek-card button[aria-label="Zoom out"]');
