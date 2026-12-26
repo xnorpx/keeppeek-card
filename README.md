@@ -125,6 +125,18 @@ sources:
 | `view` | `live` | Initial view: `live`, `timeline`, or `events`. |
 | `features` | All `true` | Independently toggle `audio`, `talkback`, `doorbell`, `ptz`, `digital_zoom`, `snapshot`, `fullscreen`, `events`, and `timeline`. |
 
+## AI Agent Skill (Lovelace YAML Generator)
+
+This repository includes an [Agent Skill](.agents/skills/keeppeek-card-yaml/SKILL.md) (`keeppeek-card-yaml`) that teaches AI coding assistants the exact `custom:keeppeek-card` schema, Home Assistant YAML 1.1 quoting rules, dashboard recipes, and ships a zero-dependency validator (`validate-card-yaml.mjs`).
+
+Install it into your AI coding tool:
+
+```bash
+npx skills add xnorpx/keeppeek-card
+```
+
+Then ask your assistant to generate or validate card YAML (for example, *"Create a KeepPeek hero card for my front door doorbell with an unlock action and privacy toggle for indoor cameras"*).
+
 ## Security Boundary
 
 - Use a dedicated **User** access key—never an **Administrator** key—for shared dashboards.
