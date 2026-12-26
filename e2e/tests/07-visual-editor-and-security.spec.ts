@@ -15,6 +15,12 @@ import {
 import { getActiveWebRtcSessions, updateKeepPeekAllowedOriginsLive } from '../helpers/stack';
 
 async function createStorageDashboard(page: Page, urlPath: string): Promise<void> {
+	await page.waitForFunction(() => {
+		const ha = document.querySelector('home-assistant') as
+			| (HTMLElement & { hass?: { callWS?: unknown } })
+			| null;
+		return typeof ha?.hass?.callWS === 'function';
+	});
 	await page.evaluate(
 		async ({ path, endpoint, token, sourceId }) => {
 			const ha = document.querySelector('home-assistant') as HTMLElement & {
