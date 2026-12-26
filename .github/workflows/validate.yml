@@ -2,18 +2,37 @@ name: Validate
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
   schedule:
     - cron: "0 0 * * *"
   workflow_dispatch:
 
 permissions: {}
 
+concurrency:
+  group: validate-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate-hacs:
-    runs-on: "ubuntu-latest"
+    name: Validate HACS
+    if: >-
+      github.repository == 'xnorpx/keeppeek-card' &&
+      ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+       (github.actor == 'xnorpx' && github.triggering_actor == 'xnorpx') ||
+       (github.event_name == 'pull_request' &&
+        github.actor == 'dependabot[bot]' &&
+        (github.triggering_actor == 'dependabot[bot]' || github.triggering_actor == 'xnorpx') &&
+        github.event.pull_request.user.login == 'dependabot[bot]')) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'xnorpx/keeppeek-card')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: HACS validation
-        uses: "hacs/action@main"
+        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
         with:
-          category: "plugin"
+          category: plugin
